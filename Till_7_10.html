@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Huawei AES-CBC Full Decrypt Tool + Working AES-CBC</title>
+<style>
+body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:18px;}
+table{border-collapse: collapse; margin-top:6px; width:100%; font-size:0.9rem;}
+th, td{border:1px solid #ccc; padding:4px 8px; text-align:center;}
+th{background:#333; color:#fff;}
+td.highlight{background:#ffd;}
+pre{background:#111;color:#ffd;padding:12px;border-radius:6px;overflow:auto;}
+input, button, textarea{font-size:1rem;padding:4px 8px;margin-top:4px;}
+section{margin-top:24px;}
+h2{margin-top:18px;}
+.err{color:#c33;}
+</style>
+</head>
+<body>
+<h1>Huawei AES-CBC Full Decrypt Tool + Working AES-CBC</h1>
+
+<section>
+<h2>1) Input Encrypted String</h2>
+<label>Enter encrypted string ($2…$ format):</label><br>
+<input type="text" id="userInput" size="70" placeholder="$2…$ format">
+<button id="processBtn">Process</button>
+<div><strong>Trimmed Input:</strong> <pre id="trimmed"></pre></div>
+<div><strong>Unvisible Array:</strong> <pre id="unvisible"></pre></div>
+<div><strong>BLOCK check:</strong> <pre id="blockCheck"></pre></div>
+</section>
+
+<section>
+<h2>2) binaryAll Calculation Table</h2>
+<table id="binTable">
+<thead>
+<tr>
+<th>Chunk #</th><th>5-byte Chunk</th><th>i</th><th>chunk[i]</th><th>Multiplier v</th><th>chunk[i]*v</th>
+<th>Running sum</th><th>32-bit Integer</th><th>32-bit Integer (binary)</th>
+<th>Last 8 bits (binary)</th><th>Last 8 bits (decimal)</th>
+<th>Byte Index</th><th>Value (Before Shift)</th><th>Shift Right 8 bits</th>
+<th>& 0xFF Calculation</th><th>Last 8 bits (binary)</th><th>Last 8 bits (decimal)</th><th>Uint8Array bytes [0-3]</th>
+</tr>
+</thead>
+<tbody></tbody>
+</table>
+<div><strong>binaryAll (hex):</strong> <pre id="hex"></pre></div>
+<div><strong>Bytes:</strong> <span id="bytes"></span></div>
+</section>
+
+<section>
+<h2>3) Split Ciphertext & IV</h2>
+<div><strong>ciphertext (hex):</strong><pre id="ct"></pre></div>
+<div><strong>iv (hex):</strong><pre id="iv"></pre></div>
+<div><strong>lengths:</strong> <span id="lens"></span></div>
+</section>
+
+<section>
+<h2>4) Key Check & Decrypt (Huawei)</h2>
+<label>Enter key (hex):</label><br>
+<input type="text" id="keyInput" size="70" placeholder="hex key">
+<button id="keyBtn">Check Key & Decrypt</button>
+<div><strong>KEY_HEX:</strong> <pre id="keyhex"></pre></div>
+<div><strong>Is hex?</strong> <span id="ishex"></span></div>
+<div><strong>Key bytes length:</strong> <span id="len"></span></div>
+<div><strong>Decrypted UTF-8:</strong> <pre id="out"></pre></div>
+<div><strong>Decrypted HEX:</strong> <pre id="outHex"></pre></div>
+</section>
+
+<section>
+<h2>5) Quick AES-CBC Decrypt Using Above Ciphertext & IV</h2>
+<button onclick="quickDecrypt()">Decrypt Password</button>
+<div id="result"></div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.0.0/crypto-js.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.0.0/enc-hex.min.js"></script>
+
+<script>
+// === Existing Huawei AES Tool Functions ===
+const BLOCK_SIZE = 0x14;
+Uint8Array.prototype.writeUInt32LE = function(value, offset){for(let i=0;i<4;i++){ this[offset+i]=value&0xFF; value>>=8;}};
+Uint8Array.prototype.readUInt32LE = function(offset){let output=0;for(let i=3;i>=0;i--){output=(output<<8)|this[offset+i];}return output;};
+function toHexString(bytes){ return Array.from(bytes).map(b=>b.toString(16).padStart(2,'0')).join(''); }
+function decodeHTMLEntities(str){ const txt=document.createElement('textarea'); txt.innerHTML=str; return txt.value; }
+function HW_AES_Trim(s){ if(typeof s!=='string'||s.length<3||s[0]!=='$'||s[1]!=='2'||s[s.length-1]!=='$') return ''; return s.substring(2, s.length-1);}
+function HW_AES_AscUnvisible(str){ const buf=new Uint8Array(str.length); for(let i=0;i<str.length;i++){ const code=str[i].charCodeAt(0); buf[i]=(code===0x7E)?0x1E:(code-0x21);} return buf;}
+function HW_AES_AesEnhSysToLong(buf){ let out=0,f=1; for(let i=0;i<5;i++){ out+=buf[i]*f; f*=0x5D;} return out;}
+function HW_AES_PlainToBin(buf){ if(buf.length%5!==0) return; let out=new Uint8Array(buf.length*4/5); let p=0; for(let i=0;i<out.length;i+=4){ let val=HW_AES_AesEnhSysToLong(buf.slice(p,p+5)); out.writeUInt32LE(val,i); p+=5;} return out;}
+function fromHexString(hex){ return new Uint8Array(hex.match(/.{1,2}/g).map(b=>parseInt(b,16))); }
+// === Stepwise Table Functions (existing) ===
+function chunkToIntStepwise(chunk){
+  let v=1,rows=[],runningSum=0;
+  for(let i=0;i<5;i++){
+    const product=chunk[i]*v;
+    runningSum+=product;
+    let temp=runningSum>>>0;
+    const byteDetails=[];
+    for(let byteIdx=0; byteIdx<4; byteIdx++){
+      const valBeforeShift=temp;
+      const shifted=temp>>(8*byteIdx);
+      const andCalc=shifted&0xFF;
+      byteDetails.push({byteIdx,valBeforeShift,shifted,andCalc,last8BitsBinary:andCalc.toString(2).padStart(8,'0'),last8BitsDecimal:andCalc});
+    }
+    rows.push({i,chunkValue:chunk[i],multiplier:v,product,runningSum,int32:runningSum>>>0,int32Binary:(runningSum>>>0).toString(2).padStart(32,'0'),
+      last8BitsBinary:((runningSum>>>0)&0xFF).toString(2).padStart(8,'0'),last8BitsDecimal:(runningSum>>>0)&0xFF,byteDetails});
+    v*=0x5D;
+  }
+  return {val: runningSum>>>0, rows};
+}
+function HW_AES_PlainToBinStepwise(buf){
+  if(buf.length%5!==0) return null;
+  const out=new Uint8Array(buf.length*4/5),tableSteps=[];
+  let idx5=0, chunkNum=1;
+  for(let i=0;i<out.length;i+=4){
+    const chunk=buf.slice(idx5, idx5+5);
+    const {val,rows}=chunkToIntStepwise(chunk);
+    const bytes=new Uint8Array(4); bytes.writeUInt32LE(val,0);
+    tableSteps.push({chunkNum,chunk:Array.from(chunk),rows,val,bytes:Array.from(bytes)});
+    out.set(bytes,i);
+    idx5+=5;
+    chunkNum++;
+  }
+  return {out,tableSteps};
+}
+// === Process Button ===
+document.getElementById('processBtn').addEventListener('click',()=>{
+  const input=document.getElementById('userInput').value.trim();
+  if(!input) return alert('Enter encrypted string');
+  const trimmed=HW_AES_Trim(decodeHTMLEntities(input));
+  if(!trimmed) return alert('Invalid Huawei string format');
+  document.getElementById('trimmed').textContent=trimmed;
+
+  const unvisible=HW_AES_AscUnvisible(trimmed);
+  document.getElementById('unvisible').textContent=`[${Array.from(unvisible).join(', ')}]`;
+
+  const blockCount=Math.floor(unvisible.length/BLOCK_SIZE);
+  const exactMultiple=(unvisible.length===BLOCK_SIZE*blockCount);
+  document.getElementById('blockCheck').textContent=`BLOCK_SIZE: ${BLOCK_SIZE}\nLength: ${unvisible.length}\nBlock count: ${blockCount}\nExact multiple?: ${exactMultiple}`;
+
+  const binResult=HW_AES_PlainToBinStepwise(unvisible);
+  if(!binResult){ document.getElementById('hex').textContent='Cannot convert: length not multiple of 5'; document.getElementById('bytes').textContent='0'; return;}
+
+  const tbody=document.getElementById('binTable').querySelector('tbody'); tbody.innerHTML='';
+  binResult.tableSteps.forEach(r=>{
+    r.rows.forEach(row=>{
+      row.byteDetails.forEach(bd=>{
+        const tr=document.createElement('tr');
+        tr.innerHTML=`
+<td>${r.chunkNum}</td><td>[${r.chunk.join(', ')}]</td><td>${row.i}</td><td>${row.chunkValue}</td><td>${row.multiplier}</td>
+<td>${row.product}</td><td>${row.runningSum}</td><td>${row.int32}</td><td>${row.int32Binary}</td>
+<td class="highlight">${row.last8BitsBinary}</td><td class="highlight">${row.last8BitsDecimal}</td>
+<td>${bd.byteIdx}</td><td>${bd.valBeforeShift}</td><td>${bd.shifted} (>> ${bd.byteIdx*8})</td>
+<td>${bd.shifted}&0xFF=${bd.andCalc}</td><td>${bd.last8BitsBinary}</td><td>${bd.last8BitsDecimal}</td>
+<td>${bd.byteIdx===0? `[${r.bytes.join(', ')}]` : ''}</td>`;
+        tbody.appendChild(tr);
+      });
+    });
+  });
+  document.getElementById('hex').textContent=toHexString(binResult.out);
+  document.getElementById('bytes').textContent=binResult.out.length;
+
+  if(binResult.out.length>=16){
+    const last16Start=binResult.out.length-16;
+    const ciphertext=binResult.out.slice(0,last16Start);
+    const iv=binResult.out.slice(last16Start);
+    document.getElementById('ct').textContent=toHexString(ciphertext);
+    document.getElementById('iv').textContent=toHexString(iv);
+    document.getElementById('lens').textContent=`ciphertext bytes: ${ciphertext.length}, iv bytes: ${iv.length}`;
+  } else { document.getElementById('ct').textContent='binaryAll < 16 bytes'; document.getElementById('iv').textContent='-'; document.getElementById('lens').textContent='N/A'; }
+});
+// === Key AES Decrypt ===
+document.getElementById('keyBtn').addEventListener('click',()=>{
+  const keyHex=document.getElementById('keyInput').value.trim();
+  document.getElementById('keyhex').textContent=keyHex;
+  const isHex=/^[0-9a-fA-F]+$/.test(keyHex);
+  document.getElementById('ishex').textContent=isHex;
+  if(!isHex){ document.getElementById('len').textContent='not hex'; document.getElementById('out').textContent='Cannot decrypt'; return;}
+  const kb=fromHexString(keyHex);
+  document.getElementById('len').textContent=kb.length+' bytes';
+
+  const hexStr=document.getElementById('hex').textContent;
+  if(!hexStr || hexStr==='Cannot convert: length not multiple of 5'){ document.getElementById('out').textContent='No binaryAll available'; return;}
+  const binResult=new Uint8Array(hexStr.match(/.{1,2}/g).map(b=>parseInt(b,16)));
+  if(binResult.length<16){ document.getElementById('out').textContent='binaryAll < 16 bytes'; return;}
+
+  const unvisible=HW_AES_AscUnvisible(HW_AES_Trim(document.getElementById('userInput').value.trim()));
+  const blockCount=(unvisible.length/BLOCK_SIZE)>>0;
+  const IV=HW_AES_PlainToBin(unvisible.slice(blockCount*BLOCK_SIZE-BLOCK_SIZE,blockCount*BLOCK_SIZE));
+  const dataAll=HW_AES_PlainToBin(unvisible.slice(0,blockCount*BLOCK_SIZE-BLOCK_SIZE));
+
+  function uint8ToWordArray(u8){
+    const words=[]; for(let i=0;i<u8.length;i+=4){ let w=(u8[i]<<24)|((u8[i+1]||0)<<16)|((u8[i+2]||0)<<8)|((u8[i+3]||0)); words.push(w);}
+    return CryptoJS.lib.WordArray.create(words,u8.length);
+  }
+  function wordArrayToUint8(wordArray){
+    const len=wordArray.sigBytes; const u8=new Uint8Array(len);
+    for(let i=0;i<len;i++){ u8[i]=(wordArray.words[i>>>2]>>(24-(i%4)*8))&0xFF; }
+    return u8;
+  }
+
+  try{
+    const decryptedWA = CryptoJS.AES.decrypt(
+        uint8ToWordArray(dataAll),
+        CryptoJS.enc.Hex.parse(keyHex),
+        {iv:uint8ToWordArray(IV), mode:CryptoJS.mode.CBC, padding:CryptoJS.pad.NoPadding}
+    );
+    const decryptedBytes = wordArrayToUint8(decryptedWA);
+    let lastNonZero=decryptedBytes.length;
+    while(lastNonZero>0 && decryptedBytes[lastNonZero-1]===0) lastNonZero--;
+    const trimmedBytes=decryptedBytes.slice(0,lastNonZero);
+    const utf8Str=new TextDecoder('utf-8',{fatal:false}).decode(trimmedBytes);
+    document.getElementById('out').textContent=utf8Str || '(empty string)';
+    document.getElementById('outHex').textContent=toHexString(trimmedBytes);
+  } catch(e){
+    document.getElementById('out').textContent='Error decrypting: '+e.message;
+    document.getElementById('outHex').textContent='';
+  }
+});
+
+// === Quick AES-CBC Decrypt Using Above Ciphertext & IV ===
+function quickDecrypt(){
+  try{
+    const keyHex=document.getElementById('keyInput').value.trim();
+    const ivHex=document.getElementById('iv').textContent.trim();
+    const ctHex=document.getElementById('ct').textContent.trim();
+    if(!keyHex || !ivHex || !ctHex){ document.getElementById('result').innerText='Missing key, IV, or ciphertext.'; return;}
+
+    const key=CryptoJS.enc.Hex.parse(keyHex);
+    const iv=CryptoJS.enc.Hex.parse(ivHex);
+    const ciphertext=CryptoJS.enc.Hex.parse(ctHex);
+
+    const decrypted=CryptoJS.AES.decrypt({ciphertext:ciphertext}, key, {iv:iv, mode:CryptoJS.mode.CBC, padding:CryptoJS.pad.Pkcs7});
+    const plaintext=decrypted.toString(CryptoJS.enc.Utf8);
+    document.getElementById('result').innerText = plaintext ? 'Plaintext password: ' + plaintext : 'Decryption failed or wrong key/IV.';
+  } catch(e){ document.getElementById('result').innerText='Error: '+e.message; }
+}
+</script>
+</body>
+</html>

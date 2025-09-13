@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>AES-CBC Decryptor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.0.0/crypto-js.min.js"></script>
+<style>
+body { font-family: Arial, sans-serif; margin: 20px; }
+input, textarea { width: 100%; padding: 8px; margin: 6px 0; box-sizing: border-box; }
+button { padding: 10px 20px; margin-top: 10px; }
+#result { margin-top: 10px; font-weight: bold; color: green; }
+</style>
+</head>
+<body>
+<h2>AES-CBC Hex Decryptor</h2>
+
+<label>Hex Key:</label>
+<textarea id="key" rows="2">6fc6e3436a53b6310dc09a475494ac774e7afb21b9e58fc8e58b5660e48e2498</textarea>
+
+<label>Hex IV:</label>
+<textarea id="iv" rows="1">c74e4e9cf5d26ba59525c945e6c3ee6e</textarea>
+
+<label>Hex Ciphertext:</label>
+<textarea id="ciphertext" rows="1">005dc61e3e440eac2ddb17659e261e8c</textarea>
+
+<button onclick="decryptAES()">Decrypt</button>
+
+<div id="result"></div>
+
+<script>
+function decryptAES() {
+    try {
+        // Read input values
+        const keyHex = document.getElementById('key').value.trim();
+        const ivHex = document.getElementById('iv').value.trim();
+        const ctHex = document.getElementById('ciphertext').value.trim();
+
+        // Convert hex to WordArray
+        const key = CryptoJS.enc.Hex.parse(keyHex);
+        const iv = CryptoJS.enc.Hex.parse(ivHex);
+        const ciphertext = CryptoJS.enc.Hex.parse(ctHex);
+
+        // Decrypt
+        const decrypted = CryptoJS.AES.decrypt(
+            { ciphertext: ciphertext },
+            key,
+            { iv: iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7 }
+        );
+
+        const plaintext = decrypted.toString(CryptoJS.enc.Utf8);
+
+        if(plaintext) {
+            document.getElementById('result').innerText = 'Plaintext password: ' + plaintext;
+        } else {
+            document.getElementById('result').innerText = 'Decryption failed or wrong key/IV.';
+        }
+    } catch (e) {
+        document.getElementById('result').innerText = 'Error: ' + e.message;
+    }
+}
+</script>
+</body>
+</html>
